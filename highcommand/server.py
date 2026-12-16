@@ -5,12 +5,18 @@ import json
 import logging
 import os
 import sys
+from typing import cast
 
-from mcp.server import Server
+from mcp.server import Server, ServerRequestContext
 from mcp.server.models import InitializationOptions
 from mcp.server.sse import SseServerTransport
 from mcp.server.stdio import stdio_server
 from mcp.types import (
+    CallToolRequestParams,
+    CallToolResult,
+    ContentBlock,
+    ListToolsResult,
+    PaginatedRequestParams,
     ServerCapabilities,
     TextContent,
     Tool,
@@ -23,12 +29,9 @@ log_level = os.getenv("LOG_LEVEL", "INFO").upper()
 logging.basicConfig(level=log_level)
 logger = logging.getLogger(__name__)
 
-# Initialize server and tools
-server = Server("high-command")
 tools = HighCommandTools()
 
 
-@server.list_tools()
 async def list_tools() -> list[Tool]:
     """List available MCP tools (raw, outcome-based, and analytics)."""
     return [
@@ -36,27 +39,27 @@ async def list_tools() -> list[Tool]:
         Tool(
             name="get_war_status",
             description="Raw war status from API. Use for custom analysis or when user asks for raw war data.",
-            inputSchema={"type": "object", "properties": {}, "required": []},
+            input_schema={"type": "object", "properties": {}, "required": []},
         ),
         Tool(
             name="get_planets",
             description="Raw planet list from API. Use for custom analysis or when user asks for raw planet data.",
-            inputSchema={"type": "object", "properties": {}, "required": []},
+            input_schema={"type": "object", "properties": {}, "required": []},
         ),
         Tool(
             name="get_statistics",
             description="Raw global statistics from API. Use for custom analysis or when user asks for raw stats.",
-            inputSchema={"type": "object", "properties": {}, "required": []},
+            input_schema={"type": "object", "properties": {}, "required": []},
         ),
         Tool(
             name="get_campaign_info",
             description="Raw active campaigns from API. Use for custom analysis.",
-            inputSchema={"type": "object", "properties": {}, "required": []},
+            input_schema={"type": "object", "properties": {}, "required": []},
         ),
         Tool(
             name="get_planet_status",
             description="Raw status for a specific planet by index.",
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {"planet_index": {"type": "integer", "description": "The index of the planet"}},
                 "required": ["planet_index"],
@@ -65,17 +68,17 @@ async def list_tools() -> list[Tool]:
         Tool(
             name="get_biomes",
             description="Raw biome data from API.",
-            inputSchema={"type": "object", "properties": {}, "required": []},
+            input_schema={"type": "object", "properties": {}, "required": []},
         ),
         Tool(
             name="get_factions",
             description="Raw faction data from API.",
-            inputSchema={"type": "object", "properties": {}, "required": []},
+            input_schema={"type": "object", "properties": {}, "required": []},
         ),
         Tool(
             name="get_raw_api",
             description="Return raw API response for one endpoint. Use when user asks about raw stats or API messages. Endpoint: war/status, planets, statistics, campaigns/active, biomes, factions.",
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "endpoint": {
@@ -91,12 +94,12 @@ async def list_tools() -> list[Tool]:
         Tool(
             name="get_war_summary",
             description="Human-readable war summary and current phase. Use when user asks: What's the state of the war?",
-            inputSchema={"type": "object", "properties": {}, "required": []},
+            input_schema={"type": "object", "properties": {}, "required": []},
         ),
         Tool(
             name="get_where_to_deploy",
             description="Planets that need reinforcements most. Use when user asks: Where should I deploy?",
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {"limit": {"type": "integer", "description": "Max number of recommendations (default 10)"}},
                 "required": [],
@@ -105,7 +108,7 @@ async def list_tools() -> list[Tool]:
         Tool(
             name="get_liberation_priority",
             description="Ordered list of planets by liberation priority. Use when user asks: What to liberate first?",
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "limit": {"type": "integer", "description": "Max number of planets (default 10)"},
@@ -117,23 +120,23 @@ async def list_tools() -> list[Tool]:
         Tool(
             name="get_mission_efficiency_snapshot",
             description="Current mission efficiency (success rate, time, kills). Use when user asks: How are we doing on missions?",
-            inputSchema={"type": "object", "properties": {}, "required": []},
+            input_schema={"type": "object", "properties": {}, "required": []},
         ),
         # ----- Analytics tools -----
         Tool(
             name="get_mission_analytics",
             description="Derived mission analytics: success rate, missions won/lost, mission time, kills breakdown. Use for efficiency or raw stats questions.",
-            inputSchema={"type": "object", "properties": {}, "required": []},
+            input_schema={"type": "object", "properties": {}, "required": []},
         ),
         Tool(
             name="get_war_analytics",
             description="War-level analytics: time left, active campaigns count, progress. Use for war overview.",
-            inputSchema={"type": "object", "properties": {}, "required": []},
+            input_schema={"type": "object", "properties": {}, "required": []},
         ),
         Tool(
             name="get_planet_analytics",
             description="Planet analytics by sector/owner and planets under attack. Use when user asks: Which sectors need help?",
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "sector": {"type": "string", "description": "Filter by sector"},
@@ -145,7 +148,7 @@ async def list_tools() -> list[Tool]:
         Tool(
             name="query_stats",
             description="Answer a single stats question. Use when user asks for one metric. Metric: mission_success_rate, missions_won, missions_lost, mission_time, time_played, bug_kills, automaton_kills, illuminate_kills, deaths, revives, accuracy, bullets_fired, bullets_hit, friendly_kills.",
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "metric": {
@@ -159,7 +162,6 @@ async def list_tools() -> list[Tool]:
     ]
 
 
-@server.call_tool()
 async def call_tool(name: str, arguments: dict) -> list[TextContent]:
     """Execute an MCP tool."""
     logger.info(f"Calling tool: {name}")
@@ -235,6 +237,24 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
         ]
 
 
+async def _on_list_tools(
+    _ctx: ServerRequestContext, _params: PaginatedRequestParams | None
+) -> ListToolsResult:
+    return ListToolsResult(tools=await list_tools())
+
+
+async def _on_call_tool(
+    _ctx: ServerRequestContext, params: CallToolRequestParams
+) -> CallToolResult:
+    arguments = dict(params.arguments or {})
+    return CallToolResult(
+        content=cast(list[ContentBlock], await call_tool(params.name, arguments))
+    )
+
+
+server = Server("high-command", on_list_tools=_on_list_tools, on_call_tool=_on_call_tool)
+
+
 async def main():
     """Run the MCP server."""
     logger.info("Starting Helldivers 2 MCP Server")
@@ -305,21 +325,25 @@ async def http_server():
 
                 if method == "tools/list":
                     # Return list of tools
-                    result = await list_tools()
+                    listed = await list_tools()
                     return {
                         "jsonrpc": "2.0",
                         "id": data.get("id"),
-                        "result": {"tools": [t.model_dump() for t in result]},
+                        "result": {
+                            "tools": [t.model_dump(by_alias=True) for t in listed]
+                        },
                     }
                 elif method == "tools/call":
                     # Call a tool
                     tool_name = params.get("name")
                     arguments = params.get("arguments", {})
-                    result = await call_tool(tool_name, arguments)
+                    called = await call_tool(tool_name, arguments)
                     return {
                         "jsonrpc": "2.0",
                         "id": data.get("id"),
-                        "result": {"content": [r.model_dump() for r in result]},
+                        "result": {
+                            "content": [r.model_dump(by_alias=True) for r in called]
+                        },
                     }
                 else:
                     return {
