@@ -46,8 +46,8 @@ async def test_tool_schemas():
     # Find get_planet_status tool (it has required parameters)
     planet_status_tool = next(t for t in tools if t.name == "get_planet_status")
 
-    assert "planet_index" in planet_status_tool.inputSchema["properties"]
-    assert "planet_index" in planet_status_tool.inputSchema["required"]
+    assert "planet_index" in planet_status_tool.input_schema["properties"]
+    assert "planet_index" in planet_status_tool.input_schema["required"]
 
 
 @pytest.mark.asyncio

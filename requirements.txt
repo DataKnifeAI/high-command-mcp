@@ -2,7 +2,7 @@
 # Python 3.9+ required
 
 # Core MCP Server
-mcp>=0.1.0
+mcp>=2,<3
 
 # HTTP Client
 httpx>=0.24.0
